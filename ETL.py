@@ -1,4 +1,3 @@
-import pandas as pd
 import psycopg2
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 from dataclasses import dataclass
@@ -18,27 +17,16 @@ class DBConfig:
     port: int = 5432
 
 
-def main():
+def refresh_db():
     API_KEY = os.getenv("OPENWEATHER_API_KEY")
     DB_USER = os.getenv("DB_USER")
     DB_PASSWORD = os.getenv("DB_PASSWORD")
-    city = "Boston"
 
-    url = f"https://api.openweathermap.org/data/2.5/weather?q={city}&appid={API_KEY}&units=imperial"
 
-    response = requests.get(url)
-    if response.status_code == 200:
-        data = response.json()
-        obs_time = datetime.fromtimestamp(data['dt'], tz=timezone.utc)
-        temp = data['main']['temp']
-        humidity = data['main']['humidity']
-        print(f"{city} temperature: {data['main']['temp']}°F, {data['weather'][0]['description']}")
-    else:
-        print(f"Error {response.status_code}: {response.text}")
-
+    # ensure the database and table exist
     # connect to the default database
     default_db = DBConfig(user=DB_USER, password=DB_PASSWORD)
-    conn = psycopg2.connect(
+    conn_default = psycopg2.connect(
             dbname=default_db.name,
             user=default_db.user,
             password=default_db.password,
@@ -47,8 +35,8 @@ def main():
             )
 
     # create the weather database if necessary
-    conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
-    cur = conn.cursor()
+    conn_default.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
+    cur = conn_default.cursor()
     cur.execute("SELECT 1 FROM pg_database WHERE datname='weather';")
     exists = cur.fetchone()
     if not exists:
@@ -57,12 +45,12 @@ def main():
     else:
         print("Weather database already exists")
     cur.close()
-    conn.close()
+    conn_default.close()
 
 
     # connect to the weather database
     weather_db = DBConfig(user=DB_USER, password=DB_PASSWORD, name="weather")
-    conn = psycopg2.connect(
+    conn_weather = psycopg2.connect(
             dbname=weather_db.name,
             user=weather_db.user,
             password=weather_db.password,
@@ -70,9 +58,9 @@ def main():
             port=weather_db.port,
             )
 
-    # create the boston table if needed
+    # create the weather table if needed
     create_table_sql = """
-    CREATE TABLE IF NOT EXISTS boston_data (
+    CREATE TABLE IF NOT EXISTS weather_data (
     location TEXT,
     observation_time TIMESTAMP WITH TIME ZONE,
     temperature NUMERIC,
@@ -80,19 +68,36 @@ def main():
     PRIMARY KEY (location, observation_time)
     );
     """
-    cur = conn.cursor()     # create a cursor
-    cur.execute(create_table_sql)
-    conn.commit()
+    cur_weather = conn_weather.cursor()     # create a cursor
+    cur_weather.execute(create_table_sql)
+    conn_weather.commit()
 
-    # insert the weather data into the DB from the API
-    cur.execute("""
-        INSERT INTO boston_data (location, observation_time, temperature, humidity)
-        VALUES (%s, %s, %s, %s)
-        ON CONFLICT (location, observation_time) DO NOTHING;
-    """, (city, obs_time, temp, humidity))
+    cities = ["New York", "Boston", "Chicago"]
+    for city in cities:
+        url = f"https://api.openweathermap.org/data/2.5/weather?q={city}&appid={API_KEY}&units=imperial"
 
-    conn.commit()   # save the changes to the db
-    print("data inserted into table")
+        response = requests.get(url)
+        if response.status_code == 200:
+            data = response.json()
+            obs_time = datetime.fromtimestamp(data['dt'], tz=timezone.utc)
+            temp = data['main']['temp']
+            humidity = data['main']['humidity']
+            print(f"{city} temperature: {data['main']['temp']}°F, {data['weather'][0]['description']}")
+        else:
+            print(f"Error {response.status_code}: {response.text}")
+
+
+        # insert the weather data into the DB from the API
+        cur_weather.execute("""
+            INSERT INTO weather_data (location, observation_time, temperature, humidity)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (location, observation_time) DO NOTHING;
+        """, (city, obs_time, temp, humidity))
+
+        conn_weather.commit()   # save the changes to the db
+        print(f"data inserted into table for {city}")
+    # close the connection to the weather db after writing
+    conn_weather.close()
 
 def run_query(query_str: str, db: DBConfig) -> str:
     conn = psycopg2.connect(
@@ -115,13 +120,14 @@ def run_query(query_str: str, db: DBConfig) -> str:
 
 if __name__ == "__main__":
     load_dotenv()       # load env vars
-    main()
+    refresh_db()
 
     DB_USER = os.getenv("DB_USER")
     DB_PASSWORD = os.getenv("DB_PASSWORD")
     weather_db = DBConfig(user=DB_USER, password=DB_PASSWORD, name="weather")
     ex_query_str = """
-    SELECT COUNT(*) FROM boston_data;
+    SELECT temperature, observation_time, location from weather_data
+    ORDER BY location;
     """
     columns, rows = run_query(ex_query_str, db = weather_db)
     print(tabulate(rows, headers=columns, tablefmt="pretty"))
