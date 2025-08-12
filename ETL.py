@@ -56,7 +56,7 @@ def ensure_table_exists(conn_weather):
         conn_weather.commit()
 
 
-def fetch_weather(city, api_key):
+def fetch_weather(city: str, api_key: str) -> tuple[float, int, datetime] | None:
     """ function to fetch weather data from API """
     url = f"https://api.openweathermap.org/data/2.5/weather?q={city}&appid={api_key}&units=imperial"
 
@@ -72,7 +72,7 @@ def fetch_weather(city, api_key):
         print(f"Error {response.status_code}: {response.text}")
         return None
 
-def insert_weather(api_data, city, conn_weather):
+def insert_weather(api_data: tuple | None, city: str, conn_weather):
     """ function to insert weather API data into weather DB """
     if api_data is None:
         # check that the API call was successful
@@ -89,7 +89,7 @@ def insert_weather(api_data, city, conn_weather):
         print(f"data inserted into table for {city}")
 
 
-def refresh_db(api_key, db_user, db_password):
+def refresh_db(api_key: str, db_user: str, db_password: str):
     # define db configurations
     default_db = DBConfig(user=db_user, password=db_password)
     weather_db = DBConfig(user=db_user, password=db_password, name="weather")
