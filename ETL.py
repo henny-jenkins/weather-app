@@ -4,15 +4,90 @@ from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 from dataclasses import dataclass
 from tabulate import tabulate
 import os
+from dotenv import load_dotenv
+import requests
 
 
 @dataclass
 class DBConfig:
     name: str = "postgres"
-    user: str = "postgres"
-    password: str = "mypassword"
+    user: str = os.getenv("DB_USER")
+    password: str = os.getenv("DB_PASSWORD")
     host: str = "localhost"
     port: int = 5432
+
+
+def alt_main():
+    API_KEY = os.getenv("OPENWEATHER_API_KEY")
+    city = "Boston"
+
+    url = f"https://api.openweathermap.org/data/2.5/weather?q={city}&appid={API_KEY}&units=imperial"
+
+    response = requests.get(url)
+    if response.status_code == 200:
+        data = response.json()
+        print(f"{city} temperature: {data['main']['temp']}°F, {data['weather'][0]['description']}")
+    else:
+        print(f"Error {response.status_code}: {response.text}")
+
+
+    # connect to the default database
+    default_db = DBConfig()
+    conn = psycopg2.connect(
+            dbname=default_db.name,
+            user=default_db.user,
+            password=default_db.password,
+            host=default_db.host,
+            port=default_db.port,
+            )
+
+    # create the weather database if necessary
+    conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
+    cur = conn.cursor()
+    cur.execute("SELECT 1 FROM pg_database WHERE datname='weather';")
+    exists = cur.fetchone()
+    if not exists:
+        cur.execute("CREATE DATABASE weather;")
+        print("Weather database created")
+    else:
+        print("Weather database already exists")
+    cur.close()
+    conn.close()
+
+
+    # connect to the weather database
+    weather_db = DBConfig(name="weather")
+    conn = psycopg2.connect(
+            dbname=weather_db.name,
+            user=weather_db.user,
+            password=weather_db.password,
+            host=weather_db.host,
+            port=weather_db.port,
+            )
+
+    # create the boston table if needed
+    create_table_sql = """
+    CREATE TABLE IF NOT EXISTS boston_data (
+    location TEXT,
+    observation_time TIMESTAMP,
+    temperature NUMERIC,
+    humidity NUMERIC,
+    PRIMARY KEY (location, observation_time)
+    );
+    """
+    cur = conn.cursor()     # create a cursor
+    cur.execute(create_table_sql)
+    conn.commit()
+
+    # insert the weather data into the DB from the API
+    conflict_sql = """
+    SELECT 1 FROM boston_data
+    WHERE location = %s AND observation_time = %s
+    """, (location, obs_time)
+    cur.execute(conflict_sql)
+    if cur.fetchone() is None:
+        # insert data into db
+
 
 def main():
     csv_file = "yellow_tripdata_2025-06.csv"
@@ -123,14 +198,16 @@ def run_query(query_str: str, db: DBConfig) -> str:
 
 
 if __name__ == "__main__":
-    main()
-    ny_taxi_db = DBConfig(name="ny_taxi")   # create the dbconfig
+    # main()
+    load_dotenv()       # load env vars
+    alt_main()
 
-    ex_query_str = """
-    SELECT passenger_count, AVG(total_amount) AS avg_fare
-    FROM yellow_taxi_data
-    GROUP BY passenger_count
-    ORDER BY passenger_count;
-    """
-    columns, rows = run_query(ex_query_str, db = ny_taxi_db)
-    print(tabulate(rows, headers=columns, tablefmt="pretty"))
+    # ny_taxi_db = DBConfig(name="ny_taxi")   # create the dbconfig
+    # ex_query_str = """
+    # SELECT passenger_count, AVG(total_amount) AS avg_fare
+    # FROM yellow_taxi_data
+    # GROUP BY passenger_count
+    # ORDER BY passenger_count;
+    # """
+    # columns, rows = run_query(ex_query_str, db = ny_taxi_db)
+    # print(tabulate(rows, headers=columns, tablefmt="pretty"))
